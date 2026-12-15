@@ -7,7 +7,6 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 import logging
-import time
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -28,7 +27,12 @@ from besen.const import (
 )
 from besen.exceptions import CannotConnect, CommandFailed, InvalidAuth, ProtocolError
 from besen.models import BesenData, BoardRevision, CharacteristicPair
-from besen.protocol import PARSERS, build_command, parse_packet
+from besen.protocol import (
+    PARSERS,
+    build_command,
+    parse_packet,
+    shanghai_adjusted_timestamp,
+)
 
 EVSE_IDENTIFIER = "8949281891483449"
 SCHEDULED_START = datetime(2026, 10, 16, 17, tzinfo=UTC)
@@ -60,9 +64,9 @@ def _schedule_report(
     data[2:18] = b"2026101616001337"
     data[20:22] = time_limit.to_bytes(2, "big")
     if scheduled_start is not None:
-        data[26:30] = int(scheduled_start.timestamp()).to_bytes(4, "big")
+        data[26:30] = shanghai_adjusted_timestamp(scheduled_start).to_bytes(4, "big")
     data[46] = 16
-    data[47:51] = int(session_start.timestamp()).to_bytes(4, "big")
+    data[47:51] = shanghai_adjusted_timestamp(session_start).to_bytes(4, "big")
     data[51:55] = (600).to_bytes(4, "big")
     data[63:67] = (456).to_bytes(4, "big")
     return bytes(data)
@@ -461,7 +465,7 @@ async def test_charge_start_schedule(
     """A start time and a duration reach the charger, which confirms them."""
 
     client, fake = charging_client
-    earliest = int(time.time())
+    earliest = shanghai_adjusted_timestamp()
     start = None if delay is None else datetime.now(UTC) + delay
     request = await _start_charging_request(
         client, fake, start=start, duration_minutes=duration_minutes
@@ -471,9 +475,9 @@ async def test_charge_start_schedule(
     assert payload[33] == reservation
     sent = int.from_bytes(payload[34:38], "big")
     if start is None:
-        assert earliest <= sent <= int(time.time())
+        assert earliest <= sent <= shanghai_adjusted_timestamp()
     else:
-        assert sent == int(start.timestamp())
+        assert sent == shanghai_adjusted_timestamp(start)
     assert payload[40:42] == duration_bytes
     # The energy limit and the third parameter stay unlimited.
     assert payload[42:46] == b"\xff" * 4

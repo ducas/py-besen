@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, timezone
 import logging
+import time
 from unittest.mock import patch
 
 import pytest
@@ -19,6 +21,7 @@ from besen.protocol import (
     bytes_to_long_little,
     bytes_to_timestamp,
     bytes_to_timezoned_epoch,
+    charger_timestamp_to_datetime,
     charging_status,
     device_name_bytes,
     generate_charge_id,
@@ -37,6 +40,7 @@ from besen.protocol import (
     parse_temperature_unit,
     parse_version,
     safe_decode,
+    shanghai_adjusted_timestamp,
     timestamp_bytes,
 )
 
@@ -341,11 +345,6 @@ def test_protocol_scalar_helpers() -> None:
     assert get_phases(1) == 1
     assert safe_decode(b"Garage\x00\x00") == "Garage"
     assert len(timestamp_bytes()) == 4
-    # 2026-10-01 12:00 UTC, whatever time zone the caller expresses it in.
-    assert timestamp_bytes(datetime(2026, 10, 1, 12, tzinfo=UTC)) == [106, 190, 75, 64]
-    assert timestamp_bytes(
-        datetime(2026, 10, 1, 20, tzinfo=timezone(timedelta(hours=8)))
-    ) == [106, 190, 75, 64]
     assert len(generate_charge_id()) == 16
     assert bytes_to_timestamp(0)
     assert isinstance(bytes_to_timezoned_epoch(0), int)
@@ -454,3 +453,75 @@ def test_device_name_bytes_truncates_long_names() -> None:
 
     assert bytes(payload[:15]) == b"ACP#VeryLongGar"
     assert len(payload) == 32
+
+
+@pytest.fixture
+def local_tz(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]:
+    """Set the process time zone for one test."""
+
+    def apply(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield apply
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("zone", "wall_time"),
+    [
+        # 2026-10-01 12:00 UTC is the local wall time encoded as UTC+8.
+        ("UTC", datetime(2026, 10, 1, 12, tzinfo=timezone(timedelta(hours=8)))),
+        (
+            "Asia/Shanghai",
+            datetime(2026, 10, 1, 20, tzinfo=timezone(timedelta(hours=8))),
+        ),
+        (
+            "Australia/Sydney",
+            datetime(2026, 10, 1, 22, tzinfo=timezone(timedelta(hours=8))),
+        ),
+        (
+            "America/New_York",
+            datetime(2026, 10, 1, 8, tzinfo=timezone(timedelta(hours=8))),
+        ),
+    ],
+)
+def test_timestamp_encodes_local_wall_time_as_utc8(
+    local_tz: Callable[[str], None], zone: str, wall_time: datetime
+) -> None:
+    """The charger reads its clock as UTC+8, so local wall time is sent that way."""
+
+    local_tz(zone)
+    expected = list(int(wall_time.timestamp()).to_bytes(4, "big"))
+    instant = datetime(2026, 10, 1, 12, tzinfo=UTC)
+    assert timestamp_bytes(instant) == expected
+    assert (
+        timestamp_bytes(instant.astimezone(timezone(timedelta(hours=-5)))) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "zone", ["UTC", "Asia/Shanghai", "Australia/Sydney", "America/New_York"]
+)
+def test_charger_timestamps_round_trip(
+    local_tz: Callable[[str], None], zone: str
+) -> None:
+    """Reading a time back from the charger recovers the instant written."""
+
+    local_tz(zone)
+    # Either side of the Sydney and New York daylight saving changes.
+    for instant in (
+        datetime(2026, 10, 1, 12, tzinfo=UTC),
+        datetime(2026, 12, 15, 3, 30, tzinfo=UTC),
+    ):
+        raw = shanghai_adjusted_timestamp(instant)
+        assert charger_timestamp_to_datetime(raw) == instant
+        assert bytes_to_timezoned_epoch(raw) == int(instant.timestamp())
+        assert bytes_to_timestamp(raw) == instant.isoformat()
+        payload = bytearray(74)
+        payload[26:30] = bytes(timestamp_bytes(instant))
+        assert (
+            parse_single_ac_charging_status(bytes(payload), "")["scheduled_start"]
+            == instant
+        )

@@ -8,6 +8,11 @@ Up to version 0.4.8, the library was developed in [moryoav/besen](https://github
 
 ## [Unreleased]
 
+### Fixed
+
+- Clock sync and scheduled starts now send local wall time in the UTC+8 format the charger expects. Before, chargers outside UTC+8 were set off by the local offset minus 8 hours, which moved schedules set in the vendor app ([moryoav/py-besen#20](https://github.com/moryoav/py-besen/issues/20)).
+- Session, schedule and system times read from the charger are decoded with the same UTC+8 convention, using the local offset at that time rather than the current one.
+
 ## [0.8.0] - 2026-12-02
 
 ### Changed

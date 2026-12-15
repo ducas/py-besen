@@ -57,7 +57,6 @@ from .protocol import (
     build_command,
     device_name_bytes,
     generate_charge_id,
-    shanghai_adjusted_timestamp,
     timestamp_bytes,
 )
 from .wifi import wifi_payload
@@ -85,7 +84,7 @@ def _validate_start(start: datetime | None) -> None:
     delay = start - now
     if delay > MAX_START_DELAY:
         raise ValueError("The start time must be at most 24 hours ahead")
-    if delay <= timedelta(0) or shanghai_adjusted_timestamp(start) <= now.timestamp():
+    if delay <= timedelta(0) or int(start.timestamp()) <= now.timestamp():
         raise ValueError("The start time must be in the future")
 
 

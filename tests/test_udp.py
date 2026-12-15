@@ -266,7 +266,10 @@ async def test_login_requires_a_configured_host() -> None:
     hub = BesenUdpHub(port=0, bind="127.0.0.1")
     hub.discovered[SERIAL] = ("192.0.2.2", 12345)
     client = BesenUdpClient(
-        address="charger", pin="123456", hub=hub, serial=SERIAL,
+        address="charger",
+        pin="123456",
+        hub=hub,
+        serial=SERIAL,
         logger=logging.getLogger(__name__),
     )
     with patch.object(hub, "send") as send:
@@ -309,9 +312,7 @@ async def test_hostname_address_change_resets_learned_port(
     ):
         await client.async_start()
     assert send.call_count > 0
-    assert {call.args[1] for call in send.call_args_list} == {
-        (new_address, PROBE_PORT)
-    }
+    assert {call.args[1] for call in send.call_args_list} == {(new_address, PROBE_PORT)}
 
 
 async def test_single_registration_and_probe_privacy(

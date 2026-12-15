@@ -5,7 +5,6 @@ documented record layout. These fixtures are not physical charger captures.
 """
 
 from dataclasses import FrozenInstanceError
-from datetime import UTC, datetime
 import logging
 import struct
 from unittest.mock import AsyncMock, patch
@@ -17,7 +16,7 @@ from besen.client import BesenClient
 from besen.const import STOP_REASON
 from besen.exceptions import ProtocolError
 from besen.models import BesenData, ChargeStatus, CommandResult
-from besen.protocol import PARSERS, parse_session_record
+from besen.protocol import PARSERS, charger_timestamp_to_datetime, parse_session_record
 
 SESSION_ID = b"2026102512001337"
 START = 1_792_929_602
@@ -74,8 +73,8 @@ def test_session_end_fields(reason: int, extra: int) -> None:
         session_id=SESSION_ID.decode(),
         started_by="client-A",
         stopped_by="Key",
-        started_at=datetime.fromtimestamp(START, UTC),
-        ended_at=datetime.fromtimestamp(END, UTC),
+        started_at=charger_timestamp_to_datetime(START),
+        ended_at=charger_timestamp_to_datetime(END),
         stop_reason_code=reason,
         stop_reason=STOP_REASON.get(reason, f"Unknown {reason}"),
     )

@@ -11,8 +11,12 @@ from besen.protocol import (
     build_command,
     parse_packet,
     parse_single_ac_charging_status,
+    shanghai_adjusted_timestamp,
     timestamp_bytes,
 )
+
+SCHEDULED = datetime(2026, 9, 18, 16, tzinfo=UTC)
+STARTED = datetime(2026, 9, 18, 17, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("command", [5, 6])
@@ -21,9 +25,9 @@ def test_session_report_fields(command: int, extra_bytes: int) -> None:
     """Both report types decode independent fields and accept trailing extensions."""
     payload = bytearray(74 + extra_bytes)
     payload[20:22] = (180).to_bytes(2, "big")
-    payload[26:30] = (1_789_747_200).to_bytes(4, "big")
+    payload[26:30] = shanghai_adjusted_timestamp(SCHEDULED).to_bytes(4, "big")
     payload[46] = 16
-    payload[47:51] = (1_789_750_800).to_bytes(4, "big")
+    payload[47:51] = shanghai_adjusted_timestamp(STARTED).to_bytes(4, "big")
     payload[51:55] = (3661).to_bytes(4, "big")
     payload[55:59] = (10000).to_bytes(4, "big")
     payload[59:63] = (10456).to_bytes(4, "big")
@@ -36,10 +40,10 @@ def test_session_report_fields(command: int, extra_bytes: int) -> None:
         "session_id": None,
         "session_started_by": None,
         "session_energy": 4.56,
-        "session_start": datetime(2026, 9, 18, 17, tzinfo=UTC),
+        "session_start": STARTED,
         "session_duration": 3661,
         "session_current_limit": 16,
-        "scheduled_start": datetime(2026, 9, 18, 16, tzinfo=UTC),
+        "scheduled_start": SCHEDULED,
         "charging_time_limit": 180,
     }
     status = ChargeStatus(power=3500, total_energy=104.56).updated(**values)

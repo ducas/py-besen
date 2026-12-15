@@ -10,7 +10,7 @@ import logging
 import struct
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from .const import (
@@ -220,13 +220,20 @@ def safe_decode(value: bytes | bytearray) -> str:
     return bytes(value).strip(b"\x00").decode("utf-8", errors="replace").strip()
 
 
-def shanghai_adjusted_timestamp(value: datetime | None = None) -> int:
-    """Return a time, by default now, in the format expected by the charger."""
+CHARGER_UTC_OFFSET = timedelta(hours=8)
 
-    if value is None:
-        value = datetime.now(timezone(timedelta(hours=8)))
-    local_time = value.astimezone()
-    return int(local_time.timestamp())
+
+def shanghai_adjusted_timestamp(value: datetime | None = None) -> int:
+    """Return a time, by default now, in the format expected by the charger.
+
+    The charger shows its clock as UTC+8 wall time, so the local wall time is
+    encoded as if it were UTC+8. This keeps the charger's own clock and
+    schedules on local time.
+    """
+
+    local_time = (value or datetime.now(UTC)).astimezone()
+    offset = local_time.utcoffset() or timedelta()
+    return int(local_time.timestamp() + (offset - CHARGER_UTC_OFFSET).total_seconds())
 
 
 def timestamp_bytes(value: datetime | None = None) -> list[int]:
@@ -235,20 +242,23 @@ def timestamp_bytes(value: datetime | None = None) -> list[int]:
     return list(shanghai_adjusted_timestamp(value).to_bytes(4, byteorder="big"))
 
 
-def bytes_to_timestamp(value: int) -> str:
-    """Convert the charger's timestamp into local ISO format."""
+def charger_timestamp_to_datetime(value: int) -> datetime:
+    """Convert a charger timestamp, local wall time read as UTC+8, to UTC."""
 
-    shanghai_time = datetime.fromtimestamp(value, UTC) + timedelta(hours=8)
-    local_offset = datetime.now().astimezone().utcoffset() or timedelta()
-    return (shanghai_time - local_offset).isoformat()
+    wall_time = datetime.fromtimestamp(value, UTC) + CHARGER_UTC_OFFSET
+    return wall_time.replace(tzinfo=None).astimezone(UTC)
+
+
+def bytes_to_timestamp(value: int) -> str:
+    """Convert the charger's timestamp into ISO format."""
+
+    return charger_timestamp_to_datetime(value).isoformat()
 
 
 def bytes_to_timezoned_epoch(value: int) -> int:
-    """Convert the charger's timestamp into local epoch seconds."""
+    """Convert the charger's timestamp into Unix epoch seconds."""
 
-    shanghai_time = datetime.fromtimestamp(value, UTC) + timedelta(hours=8)
-    local_offset = datetime.now().astimezone().utcoffset() or timedelta()
-    return int((shanghai_time - local_offset).timestamp())
+    return int(charger_timestamp_to_datetime(value).timestamp())
 
 
 def device_name_bytes(name: str) -> list[int]:
@@ -464,14 +474,14 @@ def parse_session_record(data: bytes, _identifier: str) -> dict[str, Any]:
 
 
 def _parse_session_timestamp(data: bytes) -> datetime | None:
-    """Decode an optional session timestamp as a UTC Unix epoch."""
+    """Decode an optional session timestamp as a UTC datetime."""
 
-    # The clock sync and charge start payload write plain Unix epochs (see
-    # timestamp_bytes), so the charger reports them back unshifted.
+    # The charger reports times in the same shifted format the clock sync and
+    # charge start payload write (see timestamp_bytes).
     epoch = bytes_to_integer(data)
     if epoch in {0, 0xFFFFFFFF}:
         return None
-    return datetime.fromtimestamp(epoch, UTC)
+    return charger_timestamp_to_datetime(epoch)
 
 
 def parse_output_amps(data: bytes, _identifier: str) -> dict[str, Any]:
